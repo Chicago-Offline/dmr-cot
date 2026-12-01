@@ -88,6 +88,22 @@ and unit-tested against its worked examples; the on-air path has not yet been
 proven between two radios. See `docs/ARCHITECTURE.md` for what is verified and
 what is assumed.
 
+## Codec
+
+Default is `takproto` (TAK protobuf, Mesh). The optional `takpacket` backend
+uses TAKPacketV2 + zstd dictionary compression and is roughly 3.8x smaller on
+the wire, which converts straight into throughput because airtime is linear in
+payload bytes:
+
+```
+pip install '.[takpacket]'
+dmr-cot run --dmr-id 3207125 --codec takpacket
+```
+
+Receivers decode **both** formats regardless of this setting, so radios can be
+upgraded one at a time. `takproto` stays the default until the two-radio
+on-air path is verified. See [docs/CODEC-EVAL.md](docs/CODEC-EVAL.md).
+
 ## License
 
 **GPL-3.0-or-later.** See [LICENSE](LICENSE).

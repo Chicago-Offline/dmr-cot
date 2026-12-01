@@ -14,6 +14,7 @@ import sys
 from .addressing import host_addr, radio_addr, talkgroup_addr
 from .airtime import AirtimeGovernor, AirtimePolicy, estimate_seconds
 from .bridge import Bridge, BridgeConfig
+from .codec import BACKENDS, DEFAULT_BACKEND, set_backend
 from .status import DEFAULT_BASE_URL, RadioStatusMonitor, fetch_status
 
 
@@ -50,6 +51,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="ATAK SA UDP port (default 6969). Give each bridge its own port when two run on one host.",
+    )
+    r.add_argument(
+        "--codec",
+        choices=BACKENDS,
+        default=DEFAULT_BACKEND,
+        help=(
+            "on-air encoding (default takproto). 'takpacket' is ~3.8x smaller "
+            "but needs the takpacket extra; decoding accepts both either way"
+        ),
     )
     r.add_argument("--no-lbt", action="store_true", help="skip carrier sense")
     r.add_argument("--dry-run", action="store_true", help="shape and log, never transmit")
@@ -130,6 +140,12 @@ def _preflight(args) -> int:
 
 
 async def _run(args) -> int:
+    log = logging.getLogger(__name__)
+    codec = getattr(args, "codec", DEFAULT_BACKEND)
+    set_backend(codec)
+    if codec != DEFAULT_BACKEND:
+        log.info("codec: %s", codec)
+
     policy = AirtimePolicy(
         max_duty=args.duty,
         pli_interval=args.pli_interval,

@@ -1,6 +1,8 @@
 # Codec evaluation — takproto vs TAKPacket-SDK
 
-Status: **decision pending (license).** Measured 2026-11-30. No code changed yet.
+Status: **decided and implemented 2026-11-30.** Relicensed to GPL-3.0-or-later;
+`takpacket` is available as an opt-in backend. `takproto` remains the default
+until the two-radio on-air path is proven.
 
 ## Question
 
@@ -70,27 +72,58 @@ The 225 B design cap of TAKPacket is well under our 558 B budget, so this path
 never fragments. Both ends share the zstd dictionary; we control both ends, and
 the flags byte carries dictionary version.
 
-## Blocker — license, Eric's call
+## Resolved — license
 
 `meshtastic-tak` is **GPL-3.0-or-later**. `dmr-cot` is **MIT**
 (`Copyright (c) 2026 Chicago Offline`).
 
-1. **Relicense `dmr-cot` to GPL-3.0-or-later.** Cleanest and fully compliant;
-   public source was already the goal. Cost: no closed-source embedding.
-2. **Stay MIT, optional backend.** Lazy import, `meshtastic-tak` deliberately
-   *not* in `pyproject` dependencies, operator installs it. `codec.py` already
-   lazy-imports `takproto`, so the shape exists. Caveat: the FSF treats dynamic
-   linking as derivative — this is the contested-but-common pattern, not a clean
-   dodge.
+**Chosen: relicense `dmr-cot` to GPL-3.0-or-later** (Eric, 2026-11-30).
+Chicago Offline is the sole copyright holder, and MIT is GPL-3 compatible, so
+no third-party permission was needed. `pytak`/`takproto` (Apache-2.0) and
+RadioFoundry (MIT) all remain compatible.
 
-Also: `meshtastic-tak` is **not on PyPI**. v0.11.0 installs from the repo's
-`python/` subdirectory, so either option means a git-sourced dependency today.
+The rejected alternative was staying MIT with a lazy-imported optional backend
+kept out of `pyproject` dependencies. Recorded because it will come up again:
+the FSF treats dynamic linking as derivative, so that is the
+contested-but-common pattern, not a clean dodge.
 
-## Plan once license is decided
+`meshtastic-tak` is **not on PyPI**. v0.11.0 installs from the repo's
+`python/` subdirectory, so the extra carries a PEP 508 direct URL.
 
-Wire it as a selectable backend `--codec takpacket`, with `takproto` remaining
-the default until the on-air path between two radios is proven. `ARCHITECTURE.md`
-still lists that link as unverified; do not change two variables at once.
+## As implemented
+
+```
+pip install '.[takpacket]'
+dmr-cot run --dmr-id 3207125 --codec takpacket
+```
+
+- `codec.set_backend()` / `get_backend()` select the **encode** path.
+  `--codec` defaults to `takproto`.
+- **Decode sniffs the frame** and accepts either format no matter how the
+  receiver is configured. takproto Mesh frames open with `0xBF`; TAKPacket
+  opens with a flags byte that is a dictionary id (`0x00`-`0x3C`) or one of
+  `0xFD`/`0xFE`/`0xFF`. The ranges cannot collide, which is what makes a
+  staged changeover safe — one radio can be rebuilt before the other.
+- Encode failures **fall back to takproto rather than dropping traffic**, same
+  posture as the existing XML fallback.
+- A takpacket frame that somehow started `0xBF` would be undecodable at the
+  far end, so the encoder refuses it and falls back.
+
+Sizes through the real `dmr_cot.codec` path (not the standalone bench):
+
+| sample | XML | takproto | takpacket | saved |
+|---|---|---|---|---|
+| PLI | 623 B | 258 B | **68 B** | 73.6% |
+| marker | 378 B | 142 B | **62 B** | 56.3% |
+
+Covered by `tests/test_codec.py`, which skips cleanly when the extra is absent.
+The size win itself is asserted, so a silent regression fails the suite.
+
+## Still to do
+
+Prove the two-radio on-air path before making `takpacket` the default.
+`ARCHITECTURE.md` still lists that link as unverified; do not change two
+variables at once.
 
 ## Reproducing
 

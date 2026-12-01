@@ -20,6 +20,11 @@ dependencies = ["takproto>=2.0", "pytak>=6.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
+# meshtastic-tak is not published to PyPI, so this extra pulls it from source.
+# GPL-3.0-or-later, same as this project -- see docs/CODEC-EVAL.md.
+takpacket = [
+    "meshtastic-tak @ git+https://github.com/meshtastic/TAKPacket-SDK.git#subdirectory=python",
+]
 
 [project.scripts]
 dmr-cot = "dmr_cot.cli:main"

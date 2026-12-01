@@ -15,10 +15,14 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from dmr_cot.codec import (
+    BACKENDS,
+    DEFAULT_BACKEND,
     CodecError,
     cot_type,
     cot_uid,
+    get_backend,
     is_pli,
+    set_backend,
     wire_to_xml,
     xml_to_wire,
 )
@@ -122,3 +126,81 @@ def test_helpers_read_attributes_without_a_parser() -> None:
     assert is_pli(PLI) is True
     assert is_pli(MARKER) is False
     assert cot_uid(b"<event/>") is None
+
+# --- takpacket backend -------------------------------------------------
+#
+# Skipped unless the optional extra is installed: pip install '.[takpacket]'
+
+takpacket = pytest.importorskip("meshtastic_tak", reason="needs the takpacket extra")
+
+
+@pytest.fixture
+def takpacket_backend():
+    """Select takpacket for the duration of a test, then restore."""
+    previous = get_backend()
+    set_backend("takpacket")
+    try:
+        yield
+    finally:
+        set_backend(previous)
+
+
+def test_set_backend_rejects_nonsense() -> None:
+    with pytest.raises(CodecError):
+        set_backend("morse")
+    assert get_backend() in BACKENDS
+
+
+@pytest.mark.parametrize("sample", [PLI, MARKER])
+def test_takpacket_roundtrip_preserves_identity(takpacket_backend, sample: bytes) -> None:
+    out = wire_to_xml(xml_to_wire(sample))
+    before = ET.fromstring(sample)
+    after = ET.fromstring(out)
+    assert after.get("uid") == before.get("uid")
+    assert after.get("type") == before.get("type")
+
+
+@pytest.mark.parametrize("sample", [PLI, MARKER])
+def test_takpacket_roundtrip_preserves_position(takpacket_backend, sample: bytes) -> None:
+    before = ET.fromstring(sample).find("point")
+    after = ET.fromstring(wire_to_xml(xml_to_wire(sample))).find("point")
+    assert after is not None and before is not None
+    assert float(after.get("lat")) == pytest.approx(float(before.get("lat")), abs=1e-5)
+    assert float(after.get("lon")) == pytest.approx(float(before.get("lon")), abs=1e-5)
+
+
+def test_takpacket_is_smaller_than_takproto(takpacket_backend) -> None:
+    """The entire reason this backend exists. Guard the win."""
+    small = xml_to_wire(PLI)
+    set_backend("takproto")
+    big = xml_to_wire(PLI)
+    assert len(small) < len(big)
+    # Measured 69 B vs 261 B on a full ATAK PLI. Allow drift, catch collapse.
+    assert len(small) < len(big) * 0.6
+
+
+def test_decode_sniffs_format_regardless_of_selected_backend() -> None:
+    """A receiver on either setting must understand both formats on the air.
+
+    This is what makes a staged changeover safe: one radio can be rebuilt
+    before the other.
+    """
+    set_backend("takpacket")
+    takpacket_frame = xml_to_wire(PLI)
+    set_backend("takproto")
+    takproto_frame = xml_to_wire(PLI)
+
+    for frame in (takpacket_frame, takproto_frame):
+        for backend in BACKENDS:
+            set_backend(backend)
+            assert ET.fromstring(wire_to_xml(frame)).get("uid") == "ANDROID-352413101234567"
+    set_backend(DEFAULT_BACKEND)
+
+
+def test_takpacket_frames_never_collide_with_takproto_magic(takpacket_backend) -> None:
+    for sample in (PLI, MARKER):
+        assert xml_to_wire(sample)[0] != 0xBF
+
+
+def test_takpacket_xml_still_passes_through(takpacket_backend) -> None:
+    assert wire_to_xml(PLI) == PLI

@@ -4,13 +4,29 @@
 """CoT wire encoding.
 
 ATAK on the LAN speaks CoT XML (~1 kB for a position report). A DMR Tier II
-slot does not have 1 kB to spare, so everything that crosses the air is
-TAK protobuf (takproto Mesh format), which gets a PLI into the low hundreds
-of bytes.
+slot does not have 1 kB to spare, so everything that crosses the air gets
+re-encoded here.
 
-This module is deliberately thin: it is an adapter over takproto so the rest
-of the bridge never touches a wire format directly, and so the XML fallback
-stays in one obvious place.
+Two backends:
+
+  takproto   (default) TAK protobuf, Mesh format. No extra dependency beyond
+             what the bridge already needs. A full ATAK PLI lands at ~261 B.
+
+  takpacket  TAKPacketV2 + zstd dictionary compression, via meshtastic-tak
+             from TAKPacket-SDK. The same PLI lands at ~69 B. Airtime is
+             linear in payload bytes and the duty-cycle governor is the
+             brake, so that is ~3.8x the position reports per minute on the
+             same slot. Requires the optional 'takpacket' extra.
+
+Encoding uses whichever backend is selected. *Decoding sniffs the frame*, so
+a receiver understands both regardless of how it is configured -- the two
+formats are distinguishable on their first byte (see _sniff). That matters
+during a changeover, when the other radio may not be rebuilt yet.
+
+Either way the rest of the bridge never touches a wire format directly, and
+the XML fallback stays in one obvious place.
+
+See docs/CODEC-EVAL.md for the measurements.
 """
 
 from __future__ import annotations
@@ -27,9 +43,36 @@ XML_PROLOG: Final = b"<?xml"
 XML_DECL: Final = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 _TIME_FMT: Final = "%Y-%m-%dT%H:%M:%S.%f"
 
+BACKENDS: Final = ("takproto", "takpacket")
+DEFAULT_BACKEND: Final = "takproto"
+
+# takproto Mesh frames open with this magic byte. TAKPacket opens with its
+# flags byte, which is a dictionary id (0x00-0x3C) or one of 0xFD/0xFE/0xFF.
+# The ranges do not overlap, which is what makes sniffing safe.
+_TAKPROTO_MAGIC: Final = 0xBF
+_TAKPACKET_SPECIAL: Final = frozenset({0xFD, 0xFE, 0xFF})
+_TAKPACKET_MAX_DICT_ID: Final = 0x3C
+
 
 class CodecError(RuntimeError):
     pass
+
+
+_backend: str = DEFAULT_BACKEND
+
+
+def set_backend(name: str) -> None:
+    """Choose the encode backend. Decoding always accepts both."""
+    global _backend
+    if name not in BACKENDS:
+        raise CodecError(f"unknown codec {name!r}, expected one of {', '.join(BACKENDS)}")
+    if name == "takpacket":
+        _takpacket()  # fail loudly at startup, not on the first frame
+    _backend = name
+
+
+def get_backend() -> str:
+    return _backend
 
 
 def _takproto():
@@ -40,8 +83,54 @@ def _takproto():
     return takproto
 
 
+def _takpacket():
+    try:
+        import meshtastic_tak  # type: ignore
+    except ImportError as exc:
+        raise CodecError(
+            "the takpacket codec needs meshtastic-tak, which is not on PyPI: "
+            "pip install '.[takpacket]'"
+        ) from exc
+    return meshtastic_tak
+
+
+_tp_cache: dict[str, object] = {}
+
+
+def _takpacket_tools():
+    """Parser/builder/compressor are expensive (they load zstd dictionaries)."""
+    if not _tp_cache:
+        m = _takpacket()
+        _tp_cache["parser"] = m.CotXmlParser()
+        _tp_cache["builder"] = m.CotXmlBuilder()
+        _tp_cache["compressor"] = m.TakCompressor()
+        _tp_cache["sanitizer"] = m.CotMeshSanitizer
+    return _tp_cache
+
+
+def _sniff(payload: bytes) -> str | None:
+    """Identify an air frame by its first byte. None if unrecognised."""
+    if not payload:
+        return None
+    first = payload[0]
+    if first == _TAKPROTO_MAGIC:
+        return "takproto"
+    if first in _TAKPACKET_SPECIAL or first <= _TAKPACKET_MAX_DICT_ID:
+        return "takpacket"
+    return None
+
+
 def xml_to_wire(xml: bytes) -> bytes:
-    """CoT XML -> TAK protobuf (Mesh). Falls back to XML if conversion fails."""
+    """CoT XML -> the selected wire format. Falls back rather than dropping."""
+    if _backend == "takpacket":
+        out = _takpacket_encode(xml)
+        if out:
+            return out
+        LOG.warning("takpacket encode failed, falling back to takproto")
+    return _takproto_encode(xml)
+
+
+def _takproto_encode(xml: bytes) -> bytes:
     tp = _takproto()
     try:
         out = tp.xml2proto(xml)
@@ -54,11 +143,44 @@ def xml_to_wire(xml: bytes) -> bytes:
     return out
 
 
+def _takpacket_encode(xml: bytes) -> bytes | None:
+    """CoT XML -> [flags][zstd body]. None on any failure, so the caller falls back."""
+    try:
+        t = _takpacket_tools()
+        text = xml.decode("utf-8", "replace")
+        clean = t["sanitizer"].normalize_cot_xml(text)
+        clean = t["sanitizer"].strip_non_essential_for_mesh(clean)
+        packet = t["parser"].parse(clean)
+        out = bytes(t["compressor"].compress(packet))
+    except Exception as exc:  # noqa: BLE001 - never drop traffic over a codec
+        LOG.warning("takpacket encode failed (%s bytes): %s", len(xml), exc)
+        return None
+    if not out:
+        return None
+    if _sniff(out) != "takpacket":
+        # Would be undecodable by the far end's sniffer. Refuse it.
+        LOG.warning("takpacket produced a frame starting 0x%02X, refusing", out[0])
+        return None
+    return out
+
+
 def wire_to_xml(payload: bytes) -> bytes:
-    """TAK protobuf (Mesh or Stream) -> CoT XML. Passes XML through untouched."""
+    """Any supported air frame -> CoT XML. Passes XML through untouched."""
     stripped = payload.lstrip()
     if stripped.startswith((XML_PROLOG, b"<event")):
         return payload
+
+    kind = _sniff(payload)
+    if kind == "takpacket":
+        return _takpacket_decode(payload)
+    if kind == "takproto":
+        return _takproto_decode(payload)
+    # Unrecognised lead byte: a takproto Stream frame is length-prefixed and
+    # has no magic, so give takproto the last word before giving up.
+    return _takproto_decode(payload)
+
+
+def _takproto_decode(payload: bytes) -> bytes:
     tp = _takproto()
     try:
         msg = tp.parse_proto(bytearray(payload))
@@ -70,6 +192,20 @@ def wire_to_xml(payload: bytes) -> bytes:
         return _message_to_xml(msg)
     except Exception as exc:
         raise CodecError(f"protobuf decode failed: {exc}") from exc
+
+
+def _takpacket_decode(payload: bytes) -> bytes:
+    try:
+        t = _takpacket_tools()
+        packet = t["compressor"].decompress(payload)
+        xml = t["builder"].build(packet)
+    except CodecError:
+        raise
+    except Exception as exc:
+        raise CodecError(f"takpacket decode failed: {exc}") from exc
+    if not xml:
+        raise CodecError("takpacket decode produced no XML")
+    return xml.encode("utf-8")
 
 
 def _esc(value: str) -> str:
