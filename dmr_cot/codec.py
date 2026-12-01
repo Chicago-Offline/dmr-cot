@@ -55,14 +55,8 @@ def wire_to_xml(payload: bytes) -> bytes:
         return payload
     tp = _takproto()
     try:
-        return tp.parse_proto(payload).SerializeToString() if False else tp.proto2xml(payload)
-    except AttributeError:
-        # older/newer takproto surface: fall back to the parse + xml path
-        parsed = tp.parse_proto(payload)
-        if parsed is None:
-            raise CodecError("takproto could not parse the frame")
-        return bytes(str(parsed), "utf-8")
-    except Exception as exc:  # noqa: BLE001
+        return tp.proto2xml(payload)
+    except Exception as exc:
         raise CodecError(f"protobuf decode failed: {exc}") from exc
 
 

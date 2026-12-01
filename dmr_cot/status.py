@@ -50,7 +50,7 @@ class RadioStatusMonitor:
 
     def _fetch(self) -> dict:
         req = urllib.request.Request(self.status_url, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             return json.loads(resp.read().decode("utf-8", "replace"))
 
     @staticmethod

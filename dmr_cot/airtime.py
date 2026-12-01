@@ -154,10 +154,8 @@ def estimate_seconds(
     if size_bytes < 0:
         raise ValueError("size_bytes must be >= 0")
     full = FULL_PACKET_SECONDS_CONFIRMED if confirmed else FULL_PACKET_SECONDS
-    packets = max(1, -(-size_bytes // mtu))
     whole, remainder = divmod(size_bytes, mtu)
     seconds = whole * full
     if remainder or size_bytes == 0:
         seconds += full * max(remainder, 1) / mtu
-    del packets
     return seconds
