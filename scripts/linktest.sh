@@ -8,11 +8,17 @@
 #   sudo ./scripts/linktest.sh [/dev/cu.usbserial-XXXX]
 #   sudo ./scripts/linktest.sh --stop
 #
-# Why this does not just call tools/rfoundry_ppp.sh: that script runs pppd with
-# 'updetach' and then immediately reads 'ifconfig ppp7'. On macOS 26 the
-# interface is not reliably there yet, so it prints an empty radio address and
-# its three route commands fail with "route: bad address: ppp7". We run pppd
-# ourselves with 'persist', wait for the interface, and add the routes after.
+# Why this does not just call tools/rfoundry_ppp.sh: that script has no guard
+# for the link going away between pppd coming up and the ifconfig read on the
+# next line. When that happens it prints an empty radio address and all three
+# route adds fail with "route: bad address: ppp7", which reads like a parsing
+# bug but is really just a dead interface. (Observed 2026-11-30; the cause that
+# time was the radio being unplugged mid-run, not a defect in that script.)
+#
+# This version is defensive about it: pppd runs with 'persist' so an unplug
+# reconnects instead of ending the session, the interface is polled rather than
+# assumed, routes are added only once an address exists, and pppd's own log is
+# kept at $LOG so the next failure is diagnosable instead of guessed at.
 
 set -u
 
