@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 """CoT wire encoding.
 
 ATAK on the LAN speaks CoT XML (~1 kB for a position report). A DMR Tier II

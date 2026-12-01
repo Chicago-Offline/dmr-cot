@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 """RadioFoundry IP-over-DMR address mapping.
 
 The firmware's DMR_IP_GATEWAY derives IPv4 addresses from 24-bit DMR IDs:

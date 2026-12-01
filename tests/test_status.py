@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 """Tests against a verbatim /status capture from the bench DM-32UV.
 
 Captured 2026-11-30 over PPP from RadioFoundry build 62db1bae.

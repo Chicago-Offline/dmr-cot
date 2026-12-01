@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 """Command line entry point."""
 
 from __future__ import annotations

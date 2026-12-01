@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 """Airtime governor.
 
 This is the part that keeps the bridge from keying a DMR slot into the ground.

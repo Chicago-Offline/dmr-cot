@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 import pytest
 
 from dmr_cot.addressing import AddressError, host_addr, parse, radio_addr, talkgroup_addr

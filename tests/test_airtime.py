@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 from dmr_cot.airtime import AirtimeGovernor, AirtimePolicy, estimate_seconds
 
 

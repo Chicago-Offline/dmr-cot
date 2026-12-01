@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 """Codec tests.
 
 The decode half matters most: takproto 3.x ships xml2proto but no inverse,

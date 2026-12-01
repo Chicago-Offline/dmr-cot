@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 """The bridge itself.
 
     ATAK (WiFi/LAN)  <--CoT XML/UDP-->  dmr-cot  <--protobuf/UDP-->  radio (PPP)

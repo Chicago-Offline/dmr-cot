@@ -8,9 +8,14 @@ version = "0.1.0"
 description = "Cursor-on-Target over DMR packet data, via the RadioFoundry IP gateway"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = { text = "GPL-3.0-or-later" }
 authors = [{ name = "Chicago Offline" }]
 keywords = ["dmr", "atak", "tak", "cot", "radiofoundry", "mesh"]
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Topic :: Communications :: Ham Radio",
+]
 dependencies = ["takproto>=2.0", "pytak>=6.0"]
 
 [project.optional-dependencies]

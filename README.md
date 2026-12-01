@@ -90,4 +90,13 @@ what is assumed.
 
 ## License
 
-MIT. RadioFoundry is MIT. `pytak` and `takproto` are Apache-2.0.
+**GPL-3.0-or-later.** See [LICENSE](LICENSE).
+
+Relicensed from MIT on 2026-11-30 (sole copyright holder: Chicago Offline) so
+that the bridge can link `meshtastic-tak` from
+[TAKPacket-SDK](https://github.com/meshtastic/TAKPacket-SDK), which is
+GPL-3.0-or-later. That codec cuts a position report from 261 B to 69 B on the
+wire — see [docs/CODEC-EVAL.md](docs/CODEC-EVAL.md).
+
+Dependencies: RadioFoundry is MIT. `pytak` and `takproto` are Apache-2.0.
+All are GPL-3 compatible.

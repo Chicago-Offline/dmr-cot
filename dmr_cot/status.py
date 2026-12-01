@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Chicago Offline
+
 """Radio state and carrier sense from the RadioFoundry status endpoint.
 
 RadioFoundry serves JSON at ``GET /status`` on port 80 of the USB/PPP link
