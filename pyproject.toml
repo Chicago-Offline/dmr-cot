@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dmr-cot"
+version = "0.1.0"
+description = "Cursor-on-Target over DMR packet data, via the RadioFoundry IP gateway"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Chicago Offline" }]
+keywords = ["dmr", "atak", "tak", "cot", "radiofoundry", "mesh"]
+dependencies = ["takproto>=2.0", "pytak>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+dmr-cot = "dmr_cot.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dmr_cot*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
