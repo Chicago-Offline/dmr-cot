@@ -26,10 +26,12 @@ treated as unknown rather than guessed at.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -172,9 +174,26 @@ def fetch_status(
 ) -> RadioStatus:
     """GET ``/status`` and decode it. Raises on transport or JSON failure."""
     url = base_url.rstrip("/") + "/status"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        doc = json.loads(resp.read().decode("utf-8", "replace"))
+    # The radio answers in HTTP/1.0 with "Connection: close". urllib's opener
+    # chain misreads that and surfaces the 200 as a spurious 502, so talk
+    # http.client directly and read the status line ourselves. Verified on the
+    # bench radio: curl and http.client get 200, urlopen gets 502 on the same
+    # request.
+    parts = urllib.parse.urlsplit(url)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=timeout)
+    try:
+        conn.request(
+            "GET",
+            parts.path or "/status",
+            headers={"Accept": "application/json", "Connection": "close"},
+        )
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise OSError(f"GET {url} returned HTTP {resp.status} {resp.reason}")
+        raw = resp.read()
+    finally:
+        conn.close()
+    doc = json.loads(raw.decode("utf-8", "replace"))
     if not isinstance(doc, dict):
         raise TypeError(f"expected a JSON object from {url}, got {type(doc).__name__}")
     return RadioStatus(raw=doc)
