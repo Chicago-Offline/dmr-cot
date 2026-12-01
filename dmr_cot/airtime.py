@@ -33,8 +33,8 @@ LOG = logging.getLogger(__name__)
 # So airtime is dominated by payload length, not by a fixed per-packet cost.
 # Small packets are both quicker and more likely to survive a weak channel,
 # since one lost burst loses the whole packet.
-LINK_MTU = 586           # bytes the radio accepts on the link
-UDP_PAYLOAD_MAX = 558    # usable UDP data in one transmission (556 over PPP)
+LINK_MTU = 586  # bytes the radio accepts on the link
+UDP_PAYLOAD_MAX = 558  # usable UDP data in one transmission (556 over PPP)
 FULL_PACKET_SECONDS = 3.0
 FULL_PACKET_SECONDS_CONFIRMED = 4.0
 
@@ -130,7 +130,9 @@ class AirtimeGovernor:
         if uid is not None:
             self._last_item[uid] = now
 
-    def send_if_allowed(self, size_bytes: int, uid: str | None = None, is_pli: bool = False) -> Decision:
+    def send_if_allowed(
+        self, size_bytes: int, uid: str | None = None, is_pli: bool = False
+    ) -> Decision:
         decision = self.check(size_bytes, uid=uid, is_pli=is_pli)
         if decision:
             self.commit(size_bytes, uid=uid)

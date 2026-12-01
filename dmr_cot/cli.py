@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 
 from .addressing import host_addr, radio_addr, talkgroup_addr
 from .airtime import AirtimeGovernor, AirtimePolicy, estimate_seconds
 from .bridge import Bridge, BridgeConfig
-from .status import RadioStatusMonitor
+from .status import DEFAULT_BASE_URL, RadioStatusMonitor, fetch_status
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -24,6 +25,11 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("bytes", type=int)
     b.add_argument("--confirmed", action="store_true")
 
+    s = sub.add_parser("status", help="read /status from the radio over the USB/PPP link")
+    s.add_argument("--dmr-id", type=int, help="derive the radio address from this DMR ID")
+    s.add_argument("--url", help="explicit base URL (overrides --dmr-id)")
+    s.add_argument("--json", action="store_true", help="dump the raw document")
+
     r = sub.add_parser("run", help="run the bridge")
     r.add_argument("--dmr-id", type=int, required=True, help="this radio's DMR ID")
     r.add_argument("--talkgroup", type=int, help="talkgroup to send to")
@@ -33,8 +39,80 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--item-interval", type=float, default=30.0)
     r.add_argument("--no-lbt", action="store_true", help="skip carrier sense")
     r.add_argument("--dry-run", action="store_true", help="shape and log, never transmit")
+    r.add_argument(
+        "--force",
+        action="store_true",
+        help="transmit even if the radio is not on a DMR amateur channel (you are the control operator)",
+    )
     r.add_argument("-v", "--verbose", action="store_true")
     return p
+
+
+def _base_url(args) -> str:
+    if getattr(args, "url", None):
+        return args.url
+    if getattr(args, "dmr_id", None):
+        return f"http://{radio_addr(args.dmr_id)}"
+    return DEFAULT_BASE_URL
+
+
+def _cmd_status(args) -> int:
+    url = _base_url(args)
+    try:
+        status = fetch_status(url)
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        print(f"could not read {url}/status: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(status.raw, indent=2, sort_keys=True))
+        return 0
+
+    print(status.summary())
+    busy = status.busy
+    print("channel   " + {True: "BUSY", False: "clear", None: "unknown"}[busy])
+    blockers = status.transmit_blockers()
+    if blockers:
+        print("TX        REFUSED")
+        for b in blockers:
+            print(f"          - {b}")
+        return 2
+    print("TX        ok (dmr, in band)")
+    return 0
+
+
+def _preflight(args) -> int:
+    """Refuse to key the radio unless it is on a DMR amateur channel."""
+    if args.dry_run:
+        return 0
+    url = f"http://{radio_addr(args.dmr_id)}"
+    log = logging.getLogger(__name__)
+    try:
+        status = fetch_status(url)
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        if args.force:
+            log.warning(
+                "preflight could not read %s/status (%s); --force given, continuing", url, exc
+            )
+            return 0
+        log.error(
+            "preflight could not read %s/status (%s). Bring the link up, or use --dry-run.",
+            url,
+            exc,
+        )
+        return 1
+
+    log.info("radio: %s", status.summary())
+    blockers = status.transmit_blockers()
+    if not blockers:
+        return 0
+    for b in blockers:
+        log.error("preflight: %s", b)
+    if args.force:
+        log.warning("--force given; proceeding anyway. You are the control operator.")
+        return 0
+    log.error("refusing to transmit. Move the radio to a DMR channel in band, or use --dry-run.")
+    return 1
 
 
 async def _run(args) -> int:
@@ -44,8 +122,10 @@ async def _run(args) -> int:
         min_item_interval=args.item_interval,
     )
     monitor = None if args.no_lbt else RadioStatusMonitor(f"http://{radio_addr(args.dmr_id)}")
-    governor = AirtimeGovernor(policy=policy) if monitor is None else AirtimeGovernor(
-        policy=policy, monitor=monitor
+    governor = (
+        AirtimeGovernor(policy=policy)
+        if monitor is None
+        else AirtimeGovernor(policy=policy, monitor=monitor)
     )
     config = BridgeConfig(
         dmr_id=args.dmr_id,
@@ -83,6 +163,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{args.bytes} bytes -> ~{secs:.2f} s of channel time")
         print(f"at 10% duty that is one every {secs / 0.10:.0f} s")
         return 0
+
+    if args.command == "status":
+        return _cmd_status(args)
+
+    rc = _preflight(args)
+    if rc:
+        return rc
 
     try:
         return asyncio.run(_run(args))

@@ -29,9 +29,7 @@ def _takproto():
     try:
         import takproto  # type: ignore
     except ImportError as exc:  # pragma: no cover - import guard
-        raise CodecError(
-            "takproto is required for on-air encoding: pip install takproto"
-        ) from exc
+        raise CodecError("takproto is required for on-air encoding: pip install takproto") from exc
     return takproto
 
 
