@@ -6,66 +6,94 @@
 # only and never crosses RF. Safe on any channel, including receive-only ones.
 #
 #   sudo ./scripts/linktest.sh [/dev/cu.usbserial-XXXX]
+#   sudo ./scripts/linktest.sh --stop
+#
+# Why this does not just call tools/rfoundry_ppp.sh: that script runs pppd with
+# 'updetach' and then immediately reads 'ifconfig ppp7'. On macOS 26 the
+# interface is not reliably there yet, so it prints an empty radio address and
+# its three route commands fail with "route: bad address: ppp7". We run pppd
+# ourselves with 'persist', wait for the interface, and add the routes after.
 
 set -u
 
-DEV="${1:-/dev/cu.usbserial-2110}"
-RF_PPP="${RF_PPP:-$HOME/src/RadioFoundry/tools/rfoundry_ppp.sh}"
+IF=ppp7
+UNIT=7
+LOG=/tmp/rfoundry-ppp.log
+PIDFILE=/tmp/rfoundry-ppp.pid
 
-if [ "$(id -u)" -ne 0 ]; then
-  echo "need root for pppd: sudo $0 $DEV" >&2
-  exit 1
+if [ "${1:-}" = "--stop" ]; then
+  if [ -f "$PIDFILE" ]; then
+    kill "$(cat "$PIDFILE")" 2>/dev/null && echo "hung up (pid $(cat "$PIDFILE"))"
+    rm -f "$PIDFILE"
+  fi
+  pkill -f "pppd.*unit $UNIT" 2>/dev/null && echo "killed stray pppd"
+  exit 0
 fi
+
+DEV="${1:-/dev/cu.usbserial-2110}"
+
+[ "$(id -u)" -eq 0 ] || { echo "need root for pppd: sudo $0 $DEV" >&2; exit 1; }
 
 if [ ! -e "$DEV" ]; then
   echo "no such device: $DEV" >&2
-  echo "available:" >&2
   ls -1 /dev/cu.* 2>/dev/null | sed 's/^/  /' >&2
   exit 1
 fi
 
-if [ ! -x "$RF_PPP" ]; then
-  echo "rfoundry_ppp.sh not found or not executable: $RF_PPP" >&2
-  exit 1
-fi
+# Clear anything stale first - a half-dead pppd on the same unit is the most
+# common reason a second attempt looks like a cable fault.
+pkill -f "pppd.*unit $UNIT" 2>/dev/null && sleep 1
 
-echo "== bringing up PPP on $DEV =="
-"$RF_PPP" "$DEV" || echo "(ppp script returned $? - continuing to look for an interface)"
+PPPD=$(command -v pppd || echo /usr/sbin/pppd)
+
+echo "== starting pppd on $DEV (log: $LOG) =="
+: > "$LOG"
+# persist: keep the link up instead of exiting when it drops.
+# debug: LCP/IPCP detail, which is what we need if this fails again.
+nohup "$PPPD" "$DEV" 115200 noauth local nocrtscts noipdefault nodefaultroute \
+  novj noccp lcp-echo-interval 10 lcp-echo-failure 3 unit $UNIT \
+  nodetach persist maxfail 0 debug >>"$LOG" 2>&1 &
+echo $! > "$PIDFILE"
+echo "pppd pid $(cat "$PIDFILE")"
 
 echo
-echo "== waiting for a ppp interface =="
-IFACE=""
-for _ in $(seq 1 20); do
-  for candidate in $(ifconfig -l | tr ' ' '\n' | grep '^ppp'); do
-    if ifconfig "$candidate" 2>/dev/null | grep -q 'inet '; then
-      IFACE="$candidate"
-      break 2
-    fi
-  done
+echo "== waiting for $IF =="
+RADIO=""
+LOCAL=""
+for i in $(seq 1 25); do
+  if ifconfig "$IF" 2>/dev/null | grep -q 'inet '; then
+    LOCAL=$(ifconfig "$IF" | awk '/inet /{print $2; exit}')
+    RADIO=$(ifconfig "$IF" | awk '/inet /{print $4; exit}')
+    [ -n "$RADIO" ] && break
+  fi
   sleep 1
+  printf '.'
 done
+echo
 
-if [ -z "$IFACE" ]; then
-  echo "no ppp interface came up. Things to check:" >&2
-  echo "  - radio powered on and cable fully seated" >&2
-  echo "  - another pppd already running: pgrep -fl pppd" >&2
-  echo "  - hang up a stale link: sudo $RF_PPP --stop" >&2
+if [ -z "$RADIO" ]; then
+  echo "no address on $IF after 25s. Last 25 lines of $LOG:" >&2
+  tail -25 "$LOG" >&2
+  echo >&2
+  echo "pppd still running? $(pgrep -f "pppd.*unit $UNIT" | tr '\n' ' ')" >&2
   exit 1
 fi
 
-echo "interface: $IFACE"
-ifconfig "$IFACE"
-
-LOCAL=$(ifconfig "$IFACE" | awk '/inet /{print $2; exit}')
-RADIO=$(ifconfig "$IFACE" | awk '/inet /{print $4; exit}')
-
-echo
 echo "== addresses =="
 echo "  host  (this Mac) : $LOCAL"
 echo "  radio            : $RADIO"
-
 DMRID=$(echo "$RADIO" | awk -F. '{print ($2 * 65536) + ($3 * 256) + $4}')
 echo "  radio DMR ID     : $DMRID"
+
+echo
+echo "== routes (other radios, their hosts, talkgroups) =="
+for net in 12.0.0.0/8 13.0.0.0/8 225.0.0.0/8; do
+  if route -q -n add -net "$net" -interface "$IF" 2>/dev/null; then
+    echo "  added $net -> $IF"
+  else
+    echo "  $net not added (may already exist)"
+  fi
+done
 
 echo
 echo "== ping the radio over the cable (no RF) =="
@@ -73,9 +101,10 @@ ping -c 3 -t 5 "$RADIO"
 
 echo
 echo "== GET http://$RADIO/status =="
-curl -sS --max-time 5 "http://$RADIO/status"
+curl -sS --max-time 8 "http://$RADIO/status"
 echo
 
 echo
-echo "Done. Nothing was transmitted."
-echo "Hang up with: sudo $RF_PPP --stop"
+echo "Link is UP and will stay up. Nothing was transmitted."
+echo "  stop with : sudo $0 --stop"
+echo "  pppd log  : $LOG"
