@@ -41,7 +41,12 @@ class BridgeConfig:
     local_group: str = ATAK_SA_GROUP
     local_port: int = ATAK_SA_PORT
     air_port: int = DMR_COT_PORT
+    # Interface the ATAK SA group is joined on. ATAK lives on the LAN, so the
+    # default route is right unless the operator says otherwise.
     iface_addr: str = "0.0.0.0"
+    # Host side of the PPP/USB link to our own radio. Separate from iface_addr:
+    # the air socket must sit on the radio link, never on WiFi.
+    link_addr: str = "0.0.0.0"
     dry_run: bool = False
 
     def destinations(self) -> list[str]:
@@ -98,17 +103,25 @@ class Bridge:
 
         air_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         air_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        air_sock.bind(("", self.config.air_port))
-        if self.config.iface_addr != "0.0.0.0" and self.config.talkgroup:
+        # Bind to this radio's own link address when we are talking to named
+        # peers. Two bridges on one bench host would otherwise both sit on
+        # ("", 4242) and the kernel hands each inbound frame to whichever
+        # socket it likes, so half the traffic lands on the wrong radio.
+        if self.config.peers and self.config.link_addr != "0.0.0.0":
+            air_bind = self.config.link_addr
+        else:
+            air_bind = ""
+        air_sock.bind((air_bind, self.config.air_port))
+        if self.config.link_addr != "0.0.0.0" and self.config.talkgroup:
             # Talkgroup destinations are 225/8 multicast. Left to itself the
             # kernel sends those out the default route (WiFi), not the PPP link
             # to the radio, and nothing ever reaches the air.
             air_sock.setsockopt(
                 socket.IPPROTO_IP,
                 socket.IP_MULTICAST_IF,
-                socket.inet_aton(self.config.iface_addr),
+                socket.inet_aton(self.config.link_addr),
             )
-            LOG.info("multicast egress pinned to %s", self.config.iface_addr)
+            LOG.info("multicast egress pinned to %s", self.config.link_addr)
         self._air, _ = await loop.create_datagram_endpoint(
             lambda: _Protocol(self._from_air), sock=air_sock
         )

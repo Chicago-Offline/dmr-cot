@@ -37,6 +37,17 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--duty", type=float, default=0.10, help="max airtime fraction (default 0.10)")
     r.add_argument("--pli-interval", type=float, default=60.0)
     r.add_argument("--item-interval", type=float, default=30.0)
+    r.add_argument(
+        "--local-group",
+        default=None,
+        help="ATAK SA multicast group to join (default 239.2.3.1)",
+    )
+    r.add_argument(
+        "--local-port",
+        type=int,
+        default=None,
+        help="ATAK SA UDP port (default 6969). Give each bridge its own port when two run on one host.",
+    )
     r.add_argument("--no-lbt", action="store_true", help="skip carrier sense")
     r.add_argument("--dry-run", action="store_true", help="shape and log, never transmit")
     r.add_argument(
@@ -127,11 +138,20 @@ async def _run(args) -> int:
         if monitor is None
         else AirtimeGovernor(policy=policy, monitor=monitor)
     )
+    # The host side of this radio's link. Pinning it keeps multicast egress on
+    # the radio instead of WiFi, and lets two bridges share one bench host
+    # without fighting over ("", 4242).
+    overrides = {"link_addr": str(host_addr(args.dmr_id))}
+    if getattr(args, "local_group", None):
+        overrides["local_group"] = args.local_group
+    if getattr(args, "local_port", None):
+        overrides["local_port"] = args.local_port
     config = BridgeConfig(
         dmr_id=args.dmr_id,
         talkgroup=args.talkgroup,
         peers=tuple(args.peer),
         dry_run=args.dry_run,
+        **overrides,
     )
     bridge = Bridge(config, governor)
     await bridge.start()
