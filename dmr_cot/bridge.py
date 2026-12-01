@@ -9,9 +9,11 @@ transmissions are, because only transmissions cost airtime.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import socket
 import struct
+import time
 from dataclasses import dataclass
 
 from .addressing import host_addr, talkgroup_addr
@@ -23,6 +25,12 @@ LOG = logging.getLogger(__name__)
 ATAK_SA_GROUP = "239.2.3.1"
 ATAK_SA_PORT = 6969
 DMR_COT_PORT = 4242
+
+# How long an injected frame stays recognisable as our own echo. ATAK SA
+# multicast loops back to every socket on the host, including ours, so a frame
+# we hand to ATAK arrives straight back at _from_lan. Without this it would be
+# re-encoded and keyed again -- a feedback loop that bills real airtime.
+ECHO_WINDOW_S = 30.0
 
 
 @dataclass
@@ -62,7 +70,15 @@ class Bridge:
         self.governor = governor
         self._lan: asyncio.DatagramTransport | None = None
         self._air: asyncio.DatagramTransport | None = None
-        self.stats = {"lan_rx": 0, "air_tx": 0, "air_rx": 0, "lan_tx": 0, "suppressed": 0}
+        self.stats = {
+            "lan_rx": 0,
+            "air_tx": 0,
+            "air_rx": 0,
+            "lan_tx": 0,
+            "suppressed": 0,
+            "echoes": 0,
+        }
+        self._injected: dict[bytes, float] = {}
 
     async def start(self) -> None:
         loop = asyncio.get_running_loop()
@@ -80,8 +96,21 @@ class Bridge:
             lambda: _Protocol(self._from_lan), sock=lan_sock
         )
 
+        air_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        air_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        air_sock.bind(("", self.config.air_port))
+        if self.config.iface_addr != "0.0.0.0" and self.config.talkgroup:
+            # Talkgroup destinations are 225/8 multicast. Left to itself the
+            # kernel sends those out the default route (WiFi), not the PPP link
+            # to the radio, and nothing ever reaches the air.
+            air_sock.setsockopt(
+                socket.IPPROTO_IP,
+                socket.IP_MULTICAST_IF,
+                socket.inet_aton(self.config.iface_addr),
+            )
+            LOG.info("multicast egress pinned to %s", self.config.iface_addr)
         self._air, _ = await loop.create_datagram_endpoint(
-            lambda: _Protocol(self._from_air), local_addr=("0.0.0.0", self.config.air_port)
+            lambda: _Protocol(self._from_air), sock=air_sock
         )
         LOG.info(
             "bridge up: %s:%s <-> %s:%s",
@@ -94,6 +123,10 @@ class Bridge:
     def _from_lan(self, data: bytes, addr) -> None:
         """CoT out of ATAK. Shrink it, then ask the governor."""
         self.stats["lan_rx"] += 1
+        if self._is_echo(data):
+            self.stats["echoes"] += 1
+            LOG.debug("ignoring our own injection (uid=%s)", cot_uid(data))
+            return
         uid = cot_uid(data)
         wire = xml_to_wire(data)
 
@@ -124,8 +157,24 @@ class Bridge:
             LOG.warning("undecodable %s byte frame from %s: %s", len(data), addr, exc)
             return
         if self._lan is not None:
+            self._remember(xml)
             self._lan.sendto(xml, (self.config.local_group, self.config.local_port))
             self.stats["lan_tx"] += 1
+
+    @staticmethod
+    def _digest(payload: bytes) -> bytes:
+        return hashlib.blake2b(payload, digest_size=16).digest()
+
+    def _remember(self, payload: bytes) -> None:
+        now = time.monotonic()
+        self._injected[self._digest(payload)] = now
+        if len(self._injected) > 256:
+            cutoff = now - ECHO_WINDOW_S
+            self._injected = {k: v for k, v in self._injected.items() if v > cutoff}
+
+    def _is_echo(self, payload: bytes) -> bool:
+        seen = self._injected.get(self._digest(payload))
+        return seen is not None and (time.monotonic() - seen) < ECHO_WINDOW_S
 
     def close(self) -> None:
         for t in (self._lan, self._air):
