@@ -14,11 +14,18 @@
   dropped unless a gateway radio is configured under
   *Settings > Connections > Data services > IP gateway*.
 
+## Verified on hardware
+
+- **`/status` receive state.** Captured 2026-11-30 from a DM-32UV on
+  RadioFoundry `62db1bae` over PPP. The `state` field comes from the firmware
+  table in `core/net/http.c`: `idle | rx | tx | tx_denied`, or `?` when the
+  index is out of range. `status.py` treats `rx`, `tx` and `tx_denied` as busy
+  and `idle` as clear. Any other value is unknown, and by default the carrier
+  sense fails open on it rather than guessing. The capture is a fixture in
+  `tests/test_status.py`.
+
 ## Assumed, needs confirming on hardware
 
-- **The `/status` JSON field that reports receive state.** `status.py` accepts
-  several plausible shapes and fails open (channel reported clear) rather than
-  wedging. Confirm the real field and tighten `_busy_from_json`.
 - Whether confirmed or unconfirmed data is the right default for CoT. Unconfirmed
   is cheaper; CoT is already idempotent and re-sent on a timer.
 - Behaviour of `225.x.y.z` group sends versus per-peer unicast at more than two
